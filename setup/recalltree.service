@@ -1,0 +1,14 @@
+[Unit]
+Description=RecallTree local study workspace
+
+[Service]
+Type=exec
+Environment=PATH=%h/.bun/bin:/usr/local/bin:/usr/bin
+WorkingDirectory=%h/Projects/RecallTree
+ExecStart=/usr/bin/node %h/Projects/RecallTree/server/index.ts
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
+

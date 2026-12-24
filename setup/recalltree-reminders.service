@@ -1,0 +1,9 @@
+[Unit]
+Description=Check RecallTree study reminders
+Requires=recalltree.service
+After=recalltree.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node %h/Projects/RecallTree/server/tick.ts
+
