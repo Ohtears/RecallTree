@@ -132,6 +132,7 @@ kbd { border: 1px solid #6f8372; padding: 1px 3px; border-radius: 4px; font-size
 .markdown :is(h1,h2,h3,h4) { font-size: 1.13em; letter-spacing: normal; }
 .markdown img { display: block; max-width: 100%; border-radius: 7px; margin: 10px 0; }
 .markdown pre, .markdown .katex-display { overflow-x: auto; padding: 5px 0; }
+.markdown .katex-display > .katex { min-width: max-content; }
 .markdown pre { background: #101917; padding: 10px; border-radius: 7px; }
 .markdown th, .markdown td { padding: 5px; border-bottom: 1px solid var(--line); }
 .notice { padding: 10px 13px; color: #edcc9d; background: #402f23; border: 1px solid #765739; border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }

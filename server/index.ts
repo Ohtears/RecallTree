@@ -12,6 +12,7 @@ import { addBonus, rate, readyCount, revealAnswer, startReview } from './review.
 import { piModels } from './pi.ts';
 import { desktopTick } from './desktop.ts';
 import { usageDashboard, usageSince } from './usage.ts';
+import { completeMathInExcerpt } from '../shared/markdown-math.ts';
 
 const app = Fastify({ logger: { level: 'warn' } });
 const trusted = new Set([baseUrl, 'http://localhost:' + port, 'http://127.0.0.1:5173', 'http://localhost:5173']);
@@ -107,10 +108,12 @@ app.post('/api/reindex', async () => {
 });
 app.get('/api/concepts/:id', async ({ params }, reply) => {
   const {id} = z.object({id: z.string()}).parse(params);
-  const concept = one<{label:string; path:string; evidence:string; note_id:string}>(
-    'SELECT c.label,n.path,c.evidence,c.note_id FROM concepts c JOIN notes n ON n.id=c.note_id WHERE c.id=? AND c.active=1 AND n.active=1', id);
+  const concept = one<{label:string; path:string; evidence:string; note_id:string; body:string}>(
+    'SELECT c.label,n.path,c.evidence,c.note_id,n.body FROM concepts c JOIN notes n ON n.id=c.note_id WHERE c.id=? AND c.active=1 AND n.active=1', id);
   if (!concept) return reply.code(404).send({message:'Concept is unavailable.'});
-  return { ...concept, history: all('SELECT rating,created,next_due,kind FROM reviews WHERE concept=? ORDER BY created DESC LIMIT 25', id) };
+  const {body, ...detail} = concept;
+  return { ...detail, evidence: completeMathInExcerpt(body, detail.evidence),
+    history: all('SELECT rating,created,next_due,kind FROM reviews WHERE concept=? ORDER BY created DESC LIMIT 25', id) };
 });
 app.put('/api/edge', async ({body}, reply) => {
   const {source,target,kind,remove} = z.object({
