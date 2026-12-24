@@ -12,6 +12,12 @@ The daily reminder defaults to **20:00** in your configured timezone, with a tar
 
 Review data and settings are stored in `~/.local/share/recalltree/study.sqlite` by default. Hosted Pi models receive relevant excerpts from the checked roots when generating study material. RecallTree uses Pi without agent tools or saved sessions.
 
+## Pi usage
+
+When Pi reports token usage while RecallTree is open, a popup shows the new count. Select it to open **Pi usage**. The dashboard shows token totals in pie charts by model, purpose and token type. Its activity table lists the time, note, model and token counts for each reported response, including reported usage from retries.
+
+Usage history starts when tracking is installed. Counts come from Pi's provider reports. Ordinary reviews reuse the saved questions and answers in SQLite.
+
 ## Configuration
 
 Copy the example from the project directory and edit the new `.env` file.

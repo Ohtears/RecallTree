@@ -11,6 +11,7 @@ import { assetPath, folders, scan, watchVault } from './vault.ts';
 import { addBonus, rate, readyCount, revealAnswer, startReview } from './review.ts';
 import { piModels } from './pi.ts';
 import { desktopTick } from './desktop.ts';
+import { usageDashboard, usageSince } from './usage.ts';
 
 const app = Fastify({ logger: { level: 'warn' } });
 const trusted = new Set([baseUrl, 'http://localhost:' + port, 'http://127.0.0.1:5173', 'http://localhost:5173']);
@@ -68,6 +69,19 @@ app.put('/api/settings', async ({body}) => {
 app.get('/api/models', async (_request, reply) => {
   try { return await piModels(true); }
   catch (error) { return reply.code(503).send({message: error instanceof Error ? error.message : 'Pi is unavailable.'}); }
+});
+app.get('/api/usage/live', async ({query}, reply) => {
+  const {after} = z.object({after:z.coerce.number().int().nonnegative().optional()}).parse(query);
+  reply.header('Cache-Control', 'no-store');
+  return usageSince(after);
+});
+app.get('/api/usage', async ({query}, reply) => {
+  const {range, offset} = z.object({
+    range:z.enum(['7','30','all']).default('30'), offset:z.coerce.number().int().nonnegative().default(0),
+  }).parse(query);
+  const since = range === 'all' ? 0 : Date.now() - Number(range) * 86_400_000;
+  reply.header('Cache-Control', 'no-store');
+  return usageDashboard(since, offset);
 });
 app.put('/api/roots', async ({body}) => {
   const { value, when } = z.object({value: selectionSchema, when: z.enum(['now','next'])}).parse(body);

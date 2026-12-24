@@ -4,11 +4,12 @@ import { api, basename, grades, kinds } from './api.ts';
 import type { ReviewState, Selection, Settings, Status } from './api.ts';
 import { Path } from './Path.tsx';
 import { Markdown, Source } from './Markdown.tsx';
+import { Usage, UsageNotifications } from './Usage.tsx';
 import './style.css';
 
-const pages = {path:'Learning path',plan:'Weekly plan',review:'Daily review',settings:'Settings'} as const;
+const pages = {path:'Learning path',plan:'Weekly plan',review:'Daily review',usage:'Pi usage',settings:'Settings'} as const;
 type Page = keyof typeof pages;
-const indicators: Record<Page,string> = {path:'◇',plan:'▤',review:'◉',settings:'⚙'};
+const indicators: Record<Page,string> = {path:'◇',plan:'▤',review:'◉',usage:'◔',settings:'⚙'};
 function currentPage(): Page {
   const view = new URLSearchParams(location.search).get('view');
   return view && Object.hasOwn(pages,view) ? view as Page : 'path';
@@ -17,6 +18,7 @@ function currentPage(): Page {
 function App() {
   const [page,setPage] = useState<Page>(currentPage);
   const [status,setStatus] = useState<Status>();
+  const [usageRevision,setUsageRevision] = useState(0);
   const [error,setError] = useState('');
   const refresh = useCallback(async () => {
     try { setStatus(await api<Status>('state')); setError(''); }
@@ -51,8 +53,10 @@ function App() {
       {status && page === 'path' && <Path status={status} refresh={refresh}/>}
       {status && page === 'plan' && <Plan status={status} refresh={refresh}/>}
       {status && page === 'review' && <Review status={status} refresh={refresh} choose={() => navigate('plan')}/>}
+      {status && page === 'usage' && <Usage revision={usageRevision} timeZone={status.timeZone}/>}
       {status && page === 'settings' && <Preferences status={status} refresh={refresh}/>}
     </main>
+    <UsageNotifications onUsage={setUsageRevision} openUsage={() => navigate('usage')}/>
   </div>;
 }
 

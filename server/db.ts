@@ -89,6 +89,18 @@ export function openDb(filename: string) {
     PRAGMA user_version=2;
     COMMIT;
   `);
+  if (database.prepare('PRAGMA user_version').get()?.user_version === 2) database.exec(`
+    BEGIN;
+    CREATE TABLE pi_usage (
+      id INTEGER PRIMARY KEY, recorded_at INTEGER NOT NULL, provider TEXT NOT NULL,
+      model TEXT NOT NULL, requested_model TEXT NOT NULL, purpose TEXT NOT NULL, subject TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+      cache_write INTEGER NOT NULL, total_tokens INTEGER NOT NULL, stop_reason TEXT
+    );
+    CREATE INDEX pi_usage_time ON pi_usage(recorded_at);
+    PRAGMA user_version=3;
+    COMMIT;
+  `);
   return database;
 }
 export const db = openDb(process.env.RECALLTREE_DB || join(data, 'study.sqlite'));

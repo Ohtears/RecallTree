@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { z } from 'zod';
 import { project, resolveConfigPath } from './env.ts';
 import type { Model } from './db.ts';
+import { recordPiUsage } from './usage.ts';
+import type { UsageContext } from './usage.ts';
 
 const flags = [
   '--mode', 'rpc', '--no-session', '--no-tools', '--no-extensions', '--no-mcp', '--no-skills',
@@ -13,7 +15,7 @@ const modelInfo = z.object({ provider: z.string(), id: z.string(), name: z.strin
 export type PiModel = z.infer<typeof modelInfo>;
 export type Image = { type: 'image'; data: string; mimeType: string };
 
-type Wire = { id?: string; type: string; success?: boolean; data?: unknown; error?: string };
+type Wire = { id?: string; type: string; success?: boolean; data?: unknown; message?: unknown; error?: string };
 async function rpc<T>(model: Model | null, work: (send: (record: object) => void, receive: (f: (message: Wire) => void) => void, finish: (value: T) => void) => void) {
   const command = process.env.RECALLTREE_PI || 'pi';
   const executable = command.includes('/') ? resolveConfigPath(command) : command;
@@ -83,12 +85,17 @@ export async function piModels(refresh = false) {
   return cached;
 }
 
-export async function piJson<T>(model: Model | null, request: string, schema: z.ZodType<T>, images: Image[] = []): Promise<T> {
+export async function piJson<T>(model: Model | null, request: string, schema: z.ZodType<T>, context: UsageContext, images: Image[] = []): Promise<T> {
   const output = await rpc<string>(model, (send, receive, finish) => {
     let started = false;
     let settled = false;
+    const seenUsage = new Set<string>();
     const check = () => { if (started && settled) send({id: 'answer', type: 'get_last_assistant_text'}); };
     receive(message => {
+      if (message.type === 'message_end') {
+        try { recordPiUsage(message.message, context, seenUsage); }
+        catch (error) { console.error('Could not save Pi token usage.', error); }
+      }
       if (message.id === 'ask') {
         if ((message.data as {disposition?: string})?.disposition === 'handled') throw new Error('Pi did not start generation.');
         started = true;

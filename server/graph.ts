@@ -183,7 +183,8 @@ export async function analyzeNext() {
     let result: z.infer<typeof extraction> | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!inScope(note.path, selection()) || candidates.some(candidate => !inScope(candidate.path, selection()))) return;
-      const parsed = await piJson(model, request + (attempt ? '\nReturn only JSON and copy evidence verbatim.' : ''), extraction, images)
+      const parsed = await piJson(model, request + (attempt ? '\nReturn only JSON and copy evidence verbatim.' : ''), extraction,
+        { purpose:'path', subject:note.path }, images)
         .catch(() => undefined);
       if (parsed?.concepts[0] && note.body.includes(parsed.concepts[0].evidence)) { result = parsed; break; }
     }
@@ -249,7 +250,8 @@ export async function bonusQuestion(kind: BonusType, anchor: Note, others: Note[
   const context = notes.map((note, index) => ({ index, title: titleOf(note.path), body: note.body.slice(0, 4500) }));
   const result = await piJson(settings().model,
     instructions[kind] + ' Return {"prompt":"","answer":"","sources":[{"index":0,"evidence":"an exact quote"}]}. Cite the first note. ' +
-    'Use Markdown for math and explanations.\nNotebook data:\n' + JSON.stringify(context), bonusSchema);
+    'Use Markdown for math and explanations.\nNotebook data:\n' + JSON.stringify(context), bonusSchema,
+    { purpose:kind, subject:anchor.path });
   const cited = result.sources.filter(cite => notes[cite.index]?.body.includes(cite.evidence));
   if (!cited.some(cite => cite.index === 0) || kind === 'connections' && new Set(cited.map(cite => cite.index)).size < 2) return undefined;
   return { prompt: result.prompt, answer: result.answer, sources: cited.map(cite => reference(notes[cite.index], cite.evidence)) };

@@ -23,6 +23,7 @@ const { all, inScope, localClock, settings, timeZone, write } = await import('..
 const { scan, linkTarget } = await import('../server/vault.ts');
 const { editEdge, graph, mergeConcept, makesCycle, analyzeNext, analysisStatus } = await import('../server/graph.ts');
 const { nextCard, rate, revealAnswer, startReview, readyCount } = await import('../server/review.ts');
+const { usageSince, usageDashboard } = await import('../server/usage.ts');
 
 test('study clock uses the configured timezone and respects daylight saving time', () => {
   assert.equal(timeZone, 'America/New_York');
@@ -88,7 +89,7 @@ test('scoped session, immediate unlock, idempotent rating, move, revision and me
   assert.equal(all('SELECT * FROM reviews').length,2);
 });
 
-test('Pi RPC applies exact evidence without submitting unchecked notes', async () => {
+test('Pi RPC grounds questions in checked notes and records each reported model response once', async () => {
   const executable = join(workspace,'pi');
   writeFileSync(executable,`#!/usr/bin/node
 const readline = require('node:readline');
@@ -103,6 +104,14 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     if (entry.message.includes('A triangle has three sides')) process.exit(2);
     answer = JSON.stringify({concepts:[{title:'Stack',prompt:'Which ordering does a stack use?',answer:'Last-in, first-out.',evidence:'A stack uses last-in, first-out ordering.'}]});
     send({type:'response',id:entry.id,success:true,data:{disposition:'started'}});
+    const response = {role:'assistant',provider:'fixture',model:'test',responseModel:'test-actual',
+      responseId:'completed',stopReason:'stop',usage:{input:120,output:40,cacheRead:30,cacheWrite:10,totalTokens:200,reasoning:20}};
+    const failed = {...response,responseId:'failed',stopReason:'error',usage:{input:15,output:0,cacheRead:0,cacheWrite:0,totalTokens:15}};
+    send({type:'message_update',usage:response.usage});
+    send({type:'message_end',message:failed});
+    send({type:'message_end',message:response});
+    send({type:'message_end',message:response});
+    send({type:'agent_end',messages:[response]});
     send({type:'agent_settled'});
   }
   if (entry.type === 'get_last_assistant_text') send({type:'response',id:entry.id,success:true,data:{text:answer}});
@@ -113,5 +122,16 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   await analyzeNext();
   assert.equal(graph().analyzed,1,analysisStatus().message);
   assert.equal(all<{prompt:string}>("SELECT prompt FROM concepts WHERE label='Stack'")[0].prompt,'Which ordering does a stack use?');
+  const {summary,models,purposes,history} = usageDashboard(0,0);
+  assert.deepEqual({...summary},{requests:2,tokens:215,input:135,output:40,cacheRead:30,cacheWrite:10,modelCount:1});
+  assert.deepEqual(models.map(row => ({...row})),[{provider:'fixture',model:'test-actual',tokens:215}]);
+  assert.deepEqual(purposes.map(row => ({...row})),[{purpose:'path',tokens:215}]);
+  assert.equal(history[0].requestedModel,'test');
+  assert.equal(history[0].subject,'Algorithms/Stack.md');
+  assert.equal(history[1].stopReason,'error');
+  assert.ok(Math.abs(Date.now() - history[0].recordedAt) < 30_000);
+  assert.deepEqual(usageSince(),{cursor:history[0].id,items:[]});
+  assert.deepEqual(usageSince(history[1].id).items,[history[0]]);
+  assert.equal(usageDashboard(Date.now()+60_000,0).summary.tokens,0);
 });
 
