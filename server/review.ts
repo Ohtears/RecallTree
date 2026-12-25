@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { createEmptyCard, fsrs, Rating } from 'ts-fsrs';
 import type { Card, Grade } from 'ts-fsrs';
 import { all, inScope, localClock, one, read, run, selection, settings, transaction, write } from './db.ts';
-import type { Concept, Note, Question, Session } from './db.ts';
+import type { Concept, Note, Question, Reference, Session, Settings } from './db.ts';
 import { bonusQuestion, graph, liveNotes, reference, sourceDigest } from './graph.ts';
 import { links, linkTarget } from './vault.ts';
+import { markdownRegions } from '../shared/markdown-math.ts';
 
 const schedule = fsrs({ request_retention: 0.9, learning_steps: [], relearning_steps: [], enable_fuzz: false });
 export function nextCard(prior: Card | null, grade: Grade, now: Date) {
@@ -12,6 +13,52 @@ export function nextCard(prior: Card | null, grade: Grade, now: Date) {
 }
 
 type Candidate = Concept & { path: string; priority: number };
+
+function textKey(text: string) {
+  const prose = (value: string) => value.normalize('NFC').toLowerCase()
+    .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/g, '$1$2').replace(/\s+/g, ' ').trim();
+  const parts: string[] = [];
+  let offset = 0;
+  // Formatting in prose is incidental, but case and whitespace can matter inside math or code.
+  for (const {start, end} of markdownRegions(text)) {
+    parts.push(prose(text.slice(offset, start)), text.slice(start, end));
+    offset = end;
+  }
+  parts.push(prose(text.slice(offset)).replace(/[.!?。！？]+$/, '').trimEnd());
+  return JSON.stringify(parts);
+}
+
+function contentKeys(prompt: string, answer: string, sources: readonly Pick<Reference, 'noteId' | 'evidence'>[]) {
+  const keys = ['prompt:' + textKey(prompt)];
+  // Catch rewordings of the same fact without grouping short answers such as "yes" or "42".
+  if ((answer.match(/\p{L}{2,}/gu)?.length ?? 0) >= 3) {
+    const answerKey = textKey(answer);
+    for (const {noteId, evidence} of sources) keys.push('fact:' + JSON.stringify([noteId, evidence, answerKey]));
+  }
+  return keys;
+}
+
+function savedKeys(question: Question) {
+  const keys = contentKeys(question.prompt, question.answer, question.sources);
+  if (question.kind === 'recall') keys.push('concept:' + question.conceptId);
+  return keys;
+}
+
+function selectRecall(items: Candidate[], limit: number, bonusSlots: number, prior: Question[] = []) {
+  const seen = new Set(prior.flatMap(savedKeys));
+  const selected: Candidate[] = [];
+  for (const item of items) {
+    if (prior.length + selected.length >= limit - (item.priority === 2 ? bonusSlots : 0)) break;
+    const keys = ['concept:' + item.id, ...contentKeys(item.prompt, item.answer, [{noteId:item.note_id, evidence:item.evidence}])];
+    if (keys.some(key => seen.has(key))) continue;
+    for (const key of keys) seen.add(key);
+    selected.push(item);
+  }
+  return selected;
+}
+
+const bonusSlots = (config: Settings, limit = config.limit) => Number(config.bonus.length > 0 && limit > 1);
+
 export function chooseOrder<T extends {path: string; priority: number}>(items: T[], roots: string[]) {
   const groups = new Map<number, Map<string, T[]>>();
   for (const item of items) {
@@ -79,11 +126,25 @@ export function refreshQuestion(question: Question) {
 }
 function current(session: Session) {
   if (session.day !== localClock().day) return undefined;
-  const before = session.cursor;
-  while (session.cursor < session.questions.length && !refreshQuestion(session.questions[session.cursor])) session.cursor++;
-  if (before !== session.cursor) save(session);
-  const question = session.questions[session.cursor];
-  return question && refreshQuestion(question);
+  const seen = new Set(session.questions.slice(0, session.cursor).flatMap(savedKeys));
+  let changed = false;
+  let question: Question | undefined;
+  while (session.cursor < session.questions.length) {
+    const queued = session.questions[session.cursor];
+    const keys = savedKeys(queued);
+    // Sessions saved before deduplication may still have repeats queued.
+    if (keys.some(key => seen.has(key))) {
+      session.questions.splice(session.cursor, 1);
+    } else {
+      question = refreshQuestion(queued);
+      if (question) break;
+      for (const key of keys) seen.add(key);
+      session.cursor++;
+    }
+    changed = true;
+  }
+  if (changed) save(session);
+  return question;
 }
 function view(session: Session, reveal = false) {
   const question = current(session);
@@ -106,7 +167,8 @@ export function readyCount() {
     if (current(session)) return session.questions.length - session.cursor;
     if (session.questions.length) return 0;
   }
-  return Math.min(candidates().length, settings().limit);
+  const config = settings();
+  return selectRecall(candidates(), config.limit, bonusSlots(config)).length;
 }
 export function previewPrompt() {
   const session = lookup(activeSession());
@@ -122,11 +184,7 @@ export function startReview() {
   const day = localClock().day;
   if (existing?.day === day && (existing.questions.length || !candidates().length)) return view(existing);
   const config = settings();
-  const items = candidates();
-  const reserveBonus = config.bonus.length > 0 && config.limit > 1 && items.some(item => item.priority === 2);
-  const required = items.filter(item => item.priority < 2).length;
-  const limit = reserveBonus && required < config.limit ? config.limit - 1 : config.limit;
-  const questions = buildQuestions(items.slice(0, limit));
+  const questions = buildQuestions(selectRecall(candidates(), config.limit, bonusSlots(config)));
   const session: Session = { id: randomUUID(), day, questions, cursor: 0, limit: config.limit, bonusTried: false };
   transaction(() => { save(session); write('sessionId', session.id); });
   return view(session);
@@ -170,14 +228,9 @@ export function rate(id: string, questionId: string, grade: Grade) {
     }
     run('INSERT INTO reviews VALUES (?,?,?,?,?,?,?)', questionId, question.conceptId, id, question.kind, grade, now.getTime(), due);
     session.cursor++;
-    if (question.kind === 'recall' && session.cursor === session.questions.length) {
-      const bonusSlots = settings().bonus.length && session.limit > 1 ? 1 : 0;
-      const seen = new Set(session.questions.map(item => item.conceptId));
-      const fresh = candidates().filter(candidate => !seen.has(candidate.id));
-      for (const candidate of fresh) {
-        if (session.questions.length >= session.limit - (candidate.priority === 2 ? bonusSlots : 0)) break;
-        session.questions.push(...buildQuestions([candidate]));
-      }
+    if (question.kind === 'recall' && !current(session) && session.questions.length < session.limit) {
+      const fresh = selectRecall(candidates(), session.limit, bonusSlots(settings(), session.limit), session.questions);
+      session.questions.push(...buildQuestions(fresh));
     }
     save(session);
     return view(session);
@@ -205,9 +258,13 @@ export async function addBonus(id: string) {
         const linked = new Set(links(anchor.body).map(link => linkTarget(anchor.path, link, notes.map(note => note.path))));
         notes.sort((a, b) => Number(linked.has(b.path)) - Number(linked.has(a.path)));
         const kind = config.bonus[all('SELECT 1 FROM reviews WHERE kind<>?', 'recall').length % config.bonus.length];
-        const bonus = await bonusQuestion(kind, anchor, notes);
+        const previousQuestions = captured.questions.slice(0, captured.cursor)
+          .filter(question => refreshQuestion(question)).map(question => question.prompt);
+        const bonus = await bonusQuestion(kind, anchor, notes, previousQuestions);
         if (!bonus || !settings().bonus.includes(kind) || captured.day !== localClock().day || id !== activeSession()) return status;
         const question = { ...bonus, id: randomUUID(), conceptId: concept.id, title: concept.label, kind };
+        const seen = new Set(captured.questions.flatMap(savedKeys));
+        if (savedKeys(question).some(key => seen.has(key))) return 'The bonus repeated a question from this session and was skipped.';
         if (refreshQuestion(question)) { captured.questions.push(question); status = ''; }
       } catch {
         status = 'Pi could not generate a bonus question. Your recall review is saved.';

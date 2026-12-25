@@ -179,7 +179,8 @@ export async function analyzeNext() {
       'Use definition, formula or procedure recall and derive each answer from its exact evidence. Copy one short verbatim evidence excerpt per concept. Use Markdown math. ' +
       'Return {"concepts":[{"title":"","prompt":"","answer":"","evidence":"","prerequisites":[]}],"links":[{"candidate":0,"relation":"prerequisite"}]}. ' +
       'Prerequisites are zero-based indexes of earlier concepts in this response. For linked notes, use relation prerequisite when it must come before this note, dependent for after, related otherwise. ' +
-      'Keep the overview independent of its own details. Preserve formulas in the answer, and skip material the excerpts and images cannot support.\nNotebook data:\n' + context;
+      'Keep the overview independent of its own details. Test a different fact in each question; do not rephrase an earlier question as another concept. ' +
+      'Preserve formulas in the answer, and skip material the excerpts and images cannot support.\nNotebook data:\n' + context;
     let result: z.infer<typeof extraction> | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!inScope(note.path, selection()) || candidates.some(candidate => !inScope(candidate.path, selection()))) return;
@@ -244,13 +245,14 @@ const instructions: Record<BonusType, string> = {
   reasoning: 'Ask a difficult application or explanation that builds on the first note. Include the reasoning in the answer.',
   challenge: 'Write a novel self-contained problem applying the first note and give a worked solution.',
 };
-export async function bonusQuestion(kind: BonusType, anchor: Note, others: Note[]) {
+export async function bonusQuestion(kind: BonusType, anchor: Note, others: Note[], previousQuestions: string[]) {
   const notes = [anchor, ...others.filter(note => note.id !== anchor.id).slice(0, 3)];
   if (kind === 'connections' && notes.length < 2) return undefined;
   const context = notes.map((note, index) => ({ index, title: titleOf(note.path), body: note.body.slice(0, 4500) }));
   const result = await piJson(settings().model,
     instructions[kind] + ' Return {"prompt":"","answer":"","sources":[{"index":0,"evidence":"an exact quote"}]}. Cite the first note. ' +
-    'Use Markdown for math and explanations.\nNotebook data:\n' + JSON.stringify(context), bonusSchema,
+    'Do not repeat or rephrase any of the previous questions. Use Markdown for math and explanations.\nNotebook data:\n' +
+    JSON.stringify({ notes: context, previousQuestions }), bonusSchema,
     { purpose:kind, subject:anchor.path });
   const cited = result.sources.filter(cite => notes[cite.index]?.body.includes(cite.evidence));
   if (!cited.some(cite => cite.index === 0) || kind === 'connections' && new Set(cited.map(cite => cite.index)).size < 2) return undefined;
